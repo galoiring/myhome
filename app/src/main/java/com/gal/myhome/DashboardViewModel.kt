@@ -285,6 +285,20 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         // and restore over a perfectly good layout
         val p = try { prefsRepo.flow.first() } catch (_: Exception) { return }
         val stored = p.withLayoutJson(serverSettings.layoutRaw)
+        // A layout staged on the server with a higher "rev" than this panel
+        // has seen is a deliberate push, and wins once. Without this the
+        // panel — which is the authority on its own layout — pushed its old
+        // arrangement straight back over the new one on the next start, and
+        // the only way to adopt a pushed layout was a Settings tap that never
+        // happened. Checked before the sync below, which would otherwise
+        // overwrite the staged copy first.
+        val rev = try { org.json.JSONObject(serverSettings.layoutRaw).optInt("rev", 0) } catch (_: Exception) { 0 }
+        if (rev > p.appliedLayoutRev && !stored.layoutIsEmpty) {
+            val adopted = stored.copy(appliedLayoutRev = rev)
+            prefsRepo.update(adopted)
+            lastLayoutJson = adopted.layoutJson()
+            return
+        }
         when {
             p.layoutIsEmpty && !stored.layoutIsEmpty -> {
                 prefsRepo.update(stored)

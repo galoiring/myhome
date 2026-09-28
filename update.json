@@ -1,6 +1,6 @@
 {
-  "versionCode": 52,
-  "versionName": "1.1.33",
-  "url": "https://github.com/galoiring/myhome/releases/download/v1.1.33/app-release.apk",
-  "notes": "Layout alignment. Two Half tiles now share a column even when their widths differ - previously the pairing silently required matching widths, so a Large curtain beside a Small roller refused to pair and each one filled a whole column at full height, which is what turned the row into mismatched slabs. The climate band no longer leaves a card-shaped hole when an odd number of rooms is reporting: the last card spans instead. A roller's grip pill sits inside its bottom rail rather than straddling it, which put it outside the card whenever the shutter was fully closed. And DEFAULT_PAIRS is empty: pulling the roller next to the curtain also handed it the curtain's room, which merged the bedroom into the living room's row and made it impossible to start a new row there."
+  "versionCode": 53,
+  "versionName": "1.1.34",
+  "url": "https://github.com/galoiring/myhome/releases/download/v1.1.34/app-release.apk",
+  "notes": "A layout staged on the dashboard server with a higher revision number is now adopted by the panel automatically on its next start, once. Until now the panel was the only authority on its own layout, so it pushed its old arrangement straight back over any new one, and a pushed layout only took effect after a Settings tap. This release arrives with a new arrangement staged: kitchen and dining as full-height tiles instead of half-height slivers, the bedroom roller as a tall narrow tile that matches its vertical travel, and the AC 15% wider so its fan row and setpoint stepper have room."
 }

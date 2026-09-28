@@ -120,7 +120,11 @@ internal val DEFAULT_VERTICAL_COVERS = setOf("s:ShellyPlus2PM-08F9E0FCEF3C:1")
 // Doorbell cameras get their own +15 % via the doorbell flag in the VM.
 // (The nursery sensor's old -15 % went away when the climate tiles started
 // stacking into a shared column.)
-internal val DEFAULT_WIDTH_FACTORS = mapOf<String, Float>()
+internal val DEFAULT_WIDTH_FACTORS = mapOf(
+    // the AC carries a mode dropdown, a three-way fan row and a setpoint
+    // stepper side by side; at exactly two units the segments crowd
+    "a:AC" to 1.15f,
+)
 
 // defaults that changed in v1.1.4 — installs that saved the old value (in
 // either height) keep tracking the new default until the user picks a size
@@ -189,6 +193,9 @@ data class Prefs(
     // GitHub-hosted manifest so the in-app updater works for any install, not
     // just ones on the original developer's LAN
     val updateCheckUrl: String = "https://raw.githubusercontent.com/galoiring/myhome/main/update.json",
+    // highest layout revision pushed from the server that this panel has
+    // already adopted — see DashboardViewModel.reconcileLayout
+    val appliedLayoutRev: Int = 0,
 ) {
     /** Everything that decides how the panel is arranged, as JSON.
      *
@@ -282,6 +289,7 @@ class PrefsRepo(private val context: Context) {
         val tileOrder = stringPreferencesKey("tile_order")
         val tileSizes = stringPreferencesKey("tile_sizes")
         val updateCheckUrl = stringPreferencesKey("update_check_url")
+        val appliedLayoutRev = intPreferencesKey("applied_layout_rev")
     }
 
     private inline fun <reified E : Enum<E>> parse(v: String?, default: E): E =
@@ -381,6 +389,7 @@ class PrefsRepo(private val context: Context) {
             tileOrder = parseStringList(p[K.tileOrder]),
             tileSizes = parseTileSizes(p[K.tileSizes]),
             updateCheckUrl = p[K.updateCheckUrl] ?: Prefs().updateCheckUrl,
+            appliedLayoutRev = p[K.appliedLayoutRev] ?: 0,
         )
     }
 
@@ -422,6 +431,7 @@ class PrefsRepo(private val context: Context) {
                 JSONObject().put("width", it.value.width.name).put("height", it.value.height.name)
             }).toString()
             p[K.updateCheckUrl] = prefs.updateCheckUrl
+            p[K.appliedLayoutRev] = prefs.appliedLayoutRev
         }
     }
 }
