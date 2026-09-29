@@ -45,6 +45,7 @@ private val DEFAULT_ROOMS = mapOf(
     // Shelly 2.5 in roller mode, bedroom window
     "s:ShellyPlus2PM-08F9E0FCEF3C:1" to Room.BEDROOM,
     "a:Mi Air Purifier" to Room.LIVING,
+    "a:AC" to Room.LIVING,
     "a:מזגן AC" to Room.WHOLE_HOME,
     "a:Ceeling light" to Room.BEDROOM, // pre-rename spelling, kept for old installs
     "a:Ceiling Light" to Room.BEDROOM,
@@ -68,20 +69,20 @@ private val DEFAULT_ROOMS = mapOf(
 // readings render in their own strip under the header, at a uniform size.
 private val DEFAULT_SIZES = mapOf(
     "a:מזגן AC" to TileSizeCfg(TileWidth.LARGE, TileHeight.NORMAL),
-    "s:shellyswitch25-7BED24:1" to TileSizeCfg(TileWidth.SMALL, TileHeight.HALF),
-    "s:shellyswitch25-7BED24:2" to TileSizeCfg(TileWidth.SMALL, TileHeight.HALF),
+    // full height, one unit each: at half height these two were slivers too
+    // small to hit reliably, and they're the most-tapped tiles on the panel
+    "s:shellyswitch25-7BED24:1" to TileSizeCfg(TileWidth.SMALL, TileHeight.NORMAL),
+    "s:shellyswitch25-7BED24:2" to TileSizeCfg(TileWidth.SMALL, TileHeight.NORMAL),
     // the bedroom unit is a roller shutter and its travel is the vertical
     // axis, so it wants the opposite shape to the curtain: one unit wide and
-    // full height. The curtain keeps its short, wide window and pairs with the
-    // dining light instead, which is what keeps that light from being left as
-    // an unpaired Half tile filling a whole column on its own
-    "a:Curtain" to TileSizeCfg(TileWidth.MEDIUM, TileHeight.HALF),
+    // full height. The curtain travels sideways and gets the wide window
+    "a:Curtain" to TileSizeCfg(TileWidth.MEDIUM, TileHeight.NORMAL),
     "s:ShellyPlus2PM-08F9E0FCEF3C:1" to TileSizeCfg(TileWidth.SMALL, TileHeight.NORMAL),
-    // lights carry a name, a warmth row and a brightness bar — on a full-height
-    // tile that's a third of a panel for three lines. Half height, with the
-    // warmth dots riding in the head row
-    "g:color-a01f7d|color-a575ef" to TileSizeCfg(TileWidth.MEDIUM, TileHeight.HALF),
-    "a:ceilb-4dc114" to TileSizeCfg(TileWidth.MEDIUM, TileHeight.HALF),
+    // lights carry a name, a warmth row and a brightness bar; full height so
+    // they share a row with the full-height tiles beside them instead of
+    // leaving a half-height hole under themselves
+    "g:color-a01f7d|color-a575ef" to TileSizeCfg(TileWidth.MEDIUM, TileHeight.NORMAL),
+    "a:ceilb-4dc114" to TileSizeCfg(TileWidth.MEDIUM, TileHeight.NORMAL),
     // Auto/Turbo is two segments — it stays usable at one unit wide. Full
     // height because it has no half-tile partner left: the air-quality tile
     // that used to sit under it moved to the climate strip, and a lone Half

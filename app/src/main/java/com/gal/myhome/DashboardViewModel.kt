@@ -215,7 +215,15 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             refreshServerSettings()
-            launch { reconcileLayout() }
+            // re-checked on a loop, not once: a layout staged on the server
+            // lands within a minute without an update or a restart, and a
+            // failed first fetch just retries instead of deciding anything
+            launch {
+                while (true) {
+                    val ok = reconcileLayout()
+                    delay(if (ok) 60_000L else 10_000L)
+                }
+            }
             launch { pollLoop() }
             launch { weatherLoop() }
             launch { historyLoop() }
@@ -261,10 +269,17 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updatePrefs(p: Prefs) {
         viewModelScope.launch {
+            if (p.layoutJson() != prefs.value.layoutJson()) {
+                lastLocalLayoutEdit = System.currentTimeMillis()
+            }
             prefsRepo.update(p)
             syncLayout(p)
         }
     }
+
+    // a layout edit made on this panel is on its way up to the server; don't
+    // let the reconcile loop "adopt" the server's older copy over it meanwhile
+    private var lastLocalLayoutEdit = 0L
 
     // the panel's arrangement lives only in this tablet's DataStore, where a
     // wipe loses it and nothing can read it off the wall. Park a copy on the
@@ -279,33 +294,36 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
      * takes the stored one back. Whichever side actually has a layout wins;
      * when both are empty there is nothing to do, and when both have one the
      * tablet in front of you is the authority. */
-    private suspend fun reconcileLayout() {
-        // NOT prefs.value: that's the Eagerly-seeded default until DataStore
-        // emits, and reading it too early would look like an unarranged panel
-        // and restore over a perfectly good layout
-        val p = try { prefsRepo.flow.first() } catch (_: Exception) { return }
-        val stored = p.withLayoutJson(serverSettings.layoutRaw)
-        // A layout staged on the server with a higher "rev" than this panel
-        // has seen is a deliberate push, and wins once. Without this the
-        // panel — which is the authority on its own layout — pushed its old
-        // arrangement straight back over the new one on the next start, and
-        // the only way to adopt a pushed layout was a Settings tap that never
-        // happened. Checked before the sync below, which would otherwise
-        // overwrite the staged copy first.
-        val rev = try { org.json.JSONObject(serverSettings.layoutRaw).optInt("rev", 0) } catch (_: Exception) { 0 }
-        if (rev > p.appliedLayoutRev && !stored.layoutIsEmpty) {
-            val adopted = stored.copy(appliedLayoutRev = rev)
-            prefsRepo.update(adopted)
-            lastLayoutJson = adopted.layoutJson()
-            return
-        }
+    /** Keep this panel's layout in step with the server's.
+     *
+     * The SERVER is the source of truth for the arrangement. It used to be the
+     * panel, and that model could not be made to work: a panel with a stale
+     * layout uploaded it at every start, so a corrected layout staged on the
+     * server was overwritten before it was ever shown — and a failed first
+     * fetch right after an update made the panel think the server was empty
+     * and upload its old arrangement even over a layout it had been told to
+     * adopt. Now:
+     *   - the server has a layout      -> this panel adopts it
+     *   - the server has none, we do   -> ours is uploaded (backup / first run)
+     *   - no answer from the server    -> decide nothing, retry soon
+     * Edits made in this panel's Settings still upload immediately through
+     * syncLayout, so they become the server's copy and survive this loop.
+     * Returns whether the server answered. */
+    private suspend fun reconcileLayout(): Boolean {
+        val fresh = try { api.settings() } catch (_: Exception) { return false }
+        val p = try { prefsRepo.flow.first() } catch (_: Exception) { return false }
+        val stored = p.withLayoutJson(fresh.layoutRaw)
         when {
-            p.layoutIsEmpty && !stored.layoutIsEmpty -> {
-                prefsRepo.update(stored)
-                lastLayoutJson = stored.layoutJson()
+            !stored.layoutIsEmpty -> {
+                val recentLocalEdit = System.currentTimeMillis() - lastLocalLayoutEdit < 30_000L
+                if (!recentLocalEdit && stored.layoutJson() != p.layoutJson()) {
+                    prefsRepo.update(stored)
+                    lastLayoutJson = stored.layoutJson()
+                }
             }
             !p.layoutIsEmpty -> syncLayout(p)
         }
+        return true
     }
 
     /** Pull the layout the server is holding onto this panel, replacing the
