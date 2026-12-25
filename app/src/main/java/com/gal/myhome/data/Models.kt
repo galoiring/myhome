@@ -180,9 +180,13 @@ data class ChargeMonth(
     val sessions: Int,
     val kwh: Double,
     val cost: Double,
-    val kwhUnpriced: Double,
+    val kwhFree: Double,
 )
 
 data class LastCharge(val startDate: String, val kwh: Double, val fromPct: Int?, val toPct: Int?)
 
-data class Charging(val months: List<ChargeMonth>, val last: LastCharge?)
+// everything ever charged where it costs nothing; price is the per-kWh tariff
+// the same energy would have cost at the place that does charge for it
+data class FreeCharging(val sessions: Int, val kwh: Double, val since: String, val price: Double)
+
+data class Charging(val months: List<ChargeMonth>, val last: LastCharge?, val free: FreeCharging?)

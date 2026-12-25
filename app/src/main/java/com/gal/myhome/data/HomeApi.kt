@@ -197,7 +197,7 @@ class HomeApi {
                     sessions = m.optInt("sessions"),
                     kwh = m.optDouble("kwh", 0.0),
                     cost = m.optDouble("cost", 0.0),
-                    kwhUnpriced = m.optDouble("kwh_unpriced", 0.0),
+                    kwhFree = m.optDouble("kwh_free", 0.0),
                 )
             },
             last = o.optJSONObject("last")?.let { l ->
@@ -207,6 +207,17 @@ class HomeApi {
                     fromPct = l.optInt("from_pct", -1).takeIf { it >= 0 },
                     toPct = l.optInt("to_pct", -1).takeIf { it >= 0 },
                 )
+            },
+            // absent unless the server knows a free place and a tariff to
+            // price it at; without both there is no saving to state
+            free = o.optJSONObject("free")?.let { f ->
+                val price = f.optDouble("price", 0.0)
+                if (price > 0) FreeCharging(
+                    sessions = f.optInt("sessions"),
+                    kwh = f.optDouble("kwh", 0.0),
+                    since = f.optString("since"),
+                    price = price,
+                ) else null
             },
         )
     }

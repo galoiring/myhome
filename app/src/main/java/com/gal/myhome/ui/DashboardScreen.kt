@@ -142,6 +142,7 @@ import com.gal.myhome.UpdateState
 import com.gal.myhome.YlRef
 import com.gal.myhome.data.CameraCfg
 import com.gal.myhome.data.Charging
+import com.gal.myhome.data.FreeCharging
 import com.gal.myhome.data.Health
 import com.gal.myhome.data.ClockFormat
 import com.gal.myhome.data.HourForecast
@@ -646,7 +647,13 @@ private fun statusColor(status: String) = when (status) {
 }
 
 @Composable
-private fun HeaderChip(icon: ImageVector, tint: Color, text: String, onClick: () -> Unit) {
+private fun HeaderChip(
+    icon: ImageVector,
+    tint: Color,
+    text: String,
+    sub: String? = null,
+    onClick: () -> Unit,
+) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
@@ -659,7 +666,12 @@ private fun HeaderChip(icon: ImageVector, tint: Color, text: String, onClick: ()
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(icon, null, Modifier.size(20.dp), tint = tint)
-            Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+            Column {
+                Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                sub?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = StatusOk)
+                }
+            }
         }
     }
 }
@@ -714,7 +726,11 @@ private fun ChargingChip(c: Charging) {
     var open by remember { mutableStateOf(false) }
     val key = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
     val cur = c.months.firstOrNull { it.month == key }
-    HeaderChip(Icons.Rounded.EvStation, StatusOk, "${cur?.kwh?.roundToInt() ?: 0} kWh") {
+    val savedTotal = c.free?.let { (it.kwh * it.price).roundToInt() } ?: 0
+    HeaderChip(
+        Icons.Rounded.EvStation, StatusOk, "${cur?.kwh?.roundToInt() ?: 0} kWh",
+        sub = if (savedTotal > 0) "₪$savedTotal saved" else null,
+    ) {
         open = true
     }
     if (!open) return
@@ -732,13 +748,7 @@ private fun ChargingChip(c: Charging) {
                     "This month: ${cur?.kwh?.roundToInt() ?: 0} kWh · ${cur?.sessions ?: 0} sessions · ₪${cur?.cost?.roundToInt() ?: 0} recorded (Work)",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (cur != null && cur.kwhUnpriced >= 1) {
-                    Text(
-                        "${cur.kwhUnpriced.roundToInt()} kWh free (parents)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                c.free?.takeIf { savedTotal > 0 }?.let { ParentsSavings(it, cur?.kwhFree ?: 0.0) }
                 Row(
                     Modifier.fillMaxWidth().height(100.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -771,6 +781,48 @@ private fun ChargingChip(c: Charging) {
             }
         },
     )
+}
+
+// Free electricity, courtesy of the parents: what it came to, and what the same
+// kWh would have cost at the tariff we otherwise pay.
+@Composable
+private fun ParentsSavings(f: FreeCharging, monthKwh: Double) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = StatusOk.copy(alpha = .14f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Charged at the parents' 💚", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "${f.kwh.roundToInt()} kWh · ${f.sessions} sessions since ${f.since}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    "This month: ${monthKwh.roundToInt()} kWh · ₪${(monthKwh * f.price).roundToInt()} saved",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    "Compared with ₪${"%.2f".format(Locale.US, f.price)}/kWh at work",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    "₪${(f.kwh * f.price).roundToInt()}",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text("saved", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
 }
 
 @Composable

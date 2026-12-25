@@ -428,7 +428,11 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun fetchWeatherNow() {
         try {
-            ui = ui.copy(weather = api.weather())
+            // fetch first, copy after: ui.copy(x = api.x()) reads ui before the
+            // request suspends, then writes that old state back over whatever
+            // the other loops loaded in the meantime
+            val w = api.weather()
+            ui = ui.copy(weather = w)
             lastWeatherAt = System.currentTimeMillis()
         } catch (_: Exception) { /* retry next cycle */ }
     }
@@ -453,7 +457,8 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
             // body, anything that upset JSONObject) killed the coroutine and
             // the chip stayed missing until the app was restarted
             try {
-                ui = ui.copy(tesla = api.tesla())
+                val t = api.tesla() // before reading ui, see fetchWeatherNow
+                ui = ui.copy(tesla = t)
             } catch (_: Exception) { /* keep the last reading; retry next tick */ }
             delay(60 * 1000L)
         }
