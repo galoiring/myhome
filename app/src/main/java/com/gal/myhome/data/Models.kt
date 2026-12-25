@@ -165,3 +165,24 @@ fun wmoInfo(code: Int): Pair<String, String> = when {
     code <= 86 -> "🌨️" to "Snow showers"
     else -> "⛈️" to "Thunderstorm"
 }
+
+// /api/health — one row per thing the server watches. status: ok | warn | bad
+data class HealthItem(val label: String, val status: String, val detail: String)
+
+data class Health(val items: List<HealthItem>) {
+    val problems: Int get() = items.count { it.status != "ok" }
+    val bad: Boolean get() = items.any { it.status == "bad" }
+}
+
+// /api/charging — monthly totals from TeslaMate, oldest first
+data class ChargeMonth(
+    val month: String, // "yyyy-MM"
+    val sessions: Int,
+    val kwh: Double,
+    val cost: Double,
+    val kwhUnpriced: Double,
+)
+
+data class LastCharge(val startDate: String, val kwh: Double, val fromPct: Int?, val toPct: Int?)
+
+data class Charging(val months: List<ChargeMonth>, val last: LastCharge?)

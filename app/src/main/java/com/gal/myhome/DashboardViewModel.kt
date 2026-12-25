@@ -30,6 +30,8 @@ import com.gal.myhome.data.SortMode
 import com.gal.myhome.data.Svc
 import com.gal.myhome.data.T
 import com.gal.myhome.data.Target
+import com.gal.myhome.data.Charging
+import com.gal.myhome.data.Health
 import com.gal.myhome.data.Tesla
 import com.gal.myhome.data.UpdateClient
 import com.gal.myhome.data.UpdateInfo
@@ -162,6 +164,8 @@ data class UiState(
     val powerW: Double? = null,
     // null until the server reports one (or forever, if it has no TeslaMate)
     val tesla: Tesla? = null,
+    val health: Health? = null,
+    val charging: Charging? = null,
     // epoch ms of the last doorbell press, 0 = never
     val ringAt: Long = 0L,
     val offline: Boolean = false,
@@ -228,6 +232,8 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
             launch { weatherLoop() }
             launch { historyLoop() }
             launch { teslaLoop() }
+            launch { healthLoop() }
+            launch { chargingLoop() }
             // prefs changes (rooms, sort, yeelights, cameras) reshape tiles immediately
             launch { prefs.collect { if (ui.loaded) rebuild(ui.offline) } }
             launch { checkForUpdate() }
@@ -450,6 +456,28 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
                 ui = ui.copy(tesla = api.tesla())
             } catch (_: Exception) { /* keep the last reading; retry next tick */ }
             delay(60 * 1000L)
+        }
+    }
+
+    private suspend fun healthLoop() {
+        while (true) {
+            api.baseUrl = prefs.value.serverUrl
+            try {
+                // a failed read keeps the last one: the header's "offline"
+                // label already says the server is unreachable
+                api.health()?.let { ui = ui.copy(health = it) }
+            } catch (_: Exception) { /* retry next tick */ }
+            delay(30 * 1000L)
+        }
+    }
+
+    private suspend fun chargingLoop() {
+        while (true) {
+            api.baseUrl = prefs.value.serverUrl
+            try {
+                api.charging()?.let { ui = ui.copy(charging = it) }
+            } catch (_: Exception) { /* retry next tick */ }
+            delay(if (ui.charging == null) 60 * 1000L else 10 * 60 * 1000L)
         }
     }
 

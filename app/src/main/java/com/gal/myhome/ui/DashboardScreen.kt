@@ -47,6 +47,8 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.EvStation
+import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Curtains
 import androidx.compose.material.icons.rounded.TableRestaurant
 import androidx.compose.material.icons.rounded.Countertops
@@ -65,7 +67,9 @@ import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
@@ -137,6 +141,8 @@ import com.gal.myhome.R
 import com.gal.myhome.UpdateState
 import com.gal.myhome.YlRef
 import com.gal.myhome.data.CameraCfg
+import com.gal.myhome.data.Charging
+import com.gal.myhome.data.Health
 import com.gal.myhome.data.ClockFormat
 import com.gal.myhome.data.HourForecast
 import com.gal.myhome.data.Room
@@ -420,6 +426,8 @@ private fun HeaderRow(
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             if (showWeather) WeatherStrip(ui.weather, ui.powerW, ui.tesla)
         }
+        ui.charging?.let { ChargingChip(it) }
+        ui.health?.let { HealthChip(it) }
         if (ui.offline) {
             Text(
                 "offline",
@@ -626,6 +634,144 @@ private fun TeslaChip(t: Tesla) {
     }
 }
 
+
+private val StatusOk = Color(0xFF34A853)
+private val StatusWarn = Color(0xFFF29900)
+private val StatusBad = Color(0xFFD93025)
+
+private fun statusColor(status: String) = when (status) {
+    "ok" -> StatusOk
+    "warn" -> StatusWarn
+    else -> StatusBad
+}
+
+@Composable
+private fun HeaderChip(icon: ImageVector, tint: Color, text: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.padding(end = 10.dp),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(icon, null, Modifier.size(20.dp), tint = tint)
+            Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun HealthChip(h: Health) {
+    var open by remember { mutableStateOf(false) }
+    val color = when {
+        h.bad -> StatusBad
+        h.problems > 0 -> StatusWarn
+        else -> StatusOk
+    }
+    HeaderChip(Icons.Rounded.MonitorHeart, color, if (h.problems == 0) "OK" else "${h.problems}") {
+        open = true
+    }
+    if (!open) return
+    AlertDialog(
+        onDismissRequest = { open = false },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("Close") } },
+        title = {
+            Text(if (h.problems == 0) "All systems normal" else "${h.problems} need attention")
+        },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // problems first: they're the reason anyone opened this
+                h.items.sortedBy { mapOf("bad" to 0, "warn" to 1)[it.status] ?: 2 }.forEach { i ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            Modifier.padding(top = 6.dp).size(9.dp).clip(CircleShape)
+                                .background(statusColor(i.status))
+                        )
+                        Column {
+                            Text(i.label, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                i.detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun ChargingChip(c: Charging) {
+    var open by remember { mutableStateOf(false) }
+    val key = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+    val cur = c.months.firstOrNull { it.month == key }
+    HeaderChip(Icons.Rounded.EvStation, StatusOk, "${cur?.kwh?.roundToInt() ?: 0} kWh") {
+        open = true
+    }
+    if (!open) return
+    val max = c.months.maxOfOrNull { it.kwh }?.coerceAtLeast(1.0) ?: 1.0
+    AlertDialog(
+        onDismissRequest = { open = false },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("Close") } },
+        title = { Text("Tesla charging") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "This month: ${cur?.kwh?.roundToInt() ?: 0} kWh · ${cur?.sessions ?: 0} sessions · ₪${cur?.cost?.roundToInt() ?: 0} recorded (Work)",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (cur != null && cur.kwhUnpriced >= 1) {
+                    Text(
+                        "${cur.kwhUnpriced.roundToInt()} kWh free (parents)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().height(100.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    c.months.forEach { m ->
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${m.kwh.roundToInt()}", style = MaterialTheme.typography.labelSmall)
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .height((70 * m.kwh / max).coerceAtLeast(3.0).dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(
+                                        if (m.month == key) StatusOk
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    )
+                            )
+                            Text(m.month.takeLast(2), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                c.last?.let { l ->
+                    val pct = if (l.fromPct != null && l.toPct != null) " · ${l.fromPct}% → ${l.toPct}%" else ""
+                    Text(
+                        "Last: ${l.startDate.take(10)} · ${l.kwh.roundToInt()} kWh$pct",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+    )
+}
 
 @Composable
 private fun WeatherStat(icon: ImageVector, value: String) {

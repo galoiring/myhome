@@ -1,6 +1,6 @@
 {
-  "versionCode": 54,
-  "versionName": "1.1.35",
-  "url": "https://github.com/galoiring/myhome/releases/download/v1.1.35/app-release.apk",
-  "notes": "The dashboard server is now the authority on the panel's layout. The panel re-reads it every minute and adopts whatever the server holds, instead of pushing its own saved arrangement back over it (which is what undid the 1.1.34 layout). Edits made on the panel still upload immediately and are protected from being overwritten for 30 seconds. Arrives with the new arrangement: main light, full-height kitchen and dining tiles, and a 15% wider AC on the first row, then the tall bedroom roller, curtain, purifier and baby light filling the second row."
+  "versionCode": 55,
+  "versionName": "1.1.36",
+  "url": "https://github.com/galoiring/myhome/releases/download/v1.1.36/app-release.apk",
+  "notes": "Two new header chips: system status (tap for the per-service list) and Tesla charging (kWh this month, tap for monthly history). Both stay hidden on servers without /api/health or /api/charging."
 }

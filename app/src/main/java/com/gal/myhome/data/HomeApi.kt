@@ -175,6 +175,42 @@ class HomeApi {
         )
     }
 
+    /** Null when the server doesn't serve the route, so the chip stays hidden. */
+    suspend fun health(): Health? = withContext(Dispatchers.IO) {
+        val body = try { getBody("/api/health") } catch (_: Exception) { return@withContext null }
+        val arr = JSONObject(body).optJSONArray("items") ?: return@withContext null
+        Health((0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            HealthItem(o.optString("label"), o.optString("status"), o.optString("detail"))
+        })
+    }
+
+    suspend fun charging(): Charging? = withContext(Dispatchers.IO) {
+        val body = try { getBody("/api/charging") } catch (_: Exception) { return@withContext null }
+        val o = JSONObject(body)
+        val arr = o.optJSONArray("months") ?: return@withContext null
+        Charging(
+            months = (0 until arr.length()).map { i ->
+                val m = arr.getJSONObject(i)
+                ChargeMonth(
+                    month = m.optString("month"),
+                    sessions = m.optInt("sessions"),
+                    kwh = m.optDouble("kwh", 0.0),
+                    cost = m.optDouble("cost", 0.0),
+                    kwhUnpriced = m.optDouble("kwh_unpriced", 0.0),
+                )
+            },
+            last = o.optJSONObject("last")?.let { l ->
+                LastCharge(
+                    startDate = l.optString("start_date"),
+                    kwh = l.optDouble("kwh_added", 0.0),
+                    fromPct = l.optInt("from_pct", -1).takeIf { it >= 0 },
+                    toPct = l.optInt("to_pct", -1).takeIf { it >= 0 },
+                )
+            },
+        )
+    }
+
     // "<accessory name>|<temp|humidity|pm25>" -> [(epoch ms, value)]
     // hours > 0 trims to a recent window server-side; the tile sparklines only
     // need 24 h and used to download the whole 7-day ring every 5 minutes
