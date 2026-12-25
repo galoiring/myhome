@@ -14,3 +14,12 @@ server/settings.json
 server/settings.json.tmp
 server/history.json
 server/history.json.tmp
+server/history.jsonl
+server/push-sensors.json
+# tinytuya wizard output: device keys and cloud credentials
+server/devices.json
+server/tinytuya.json
+server/tuya-raw.json
+server/snapshot.json
+*.bak*
+__pycache__/

@@ -80,6 +80,9 @@ web dashboard always agree.
 | `TESLAMATE_URL` | *(unset — feature off)* | base URL of a [TeslaMateApi](https://github.com/tobiasehlert/teslamateapi) instance, e.g. `http://127.0.0.1:8081`. Point it at the API itself, not at an auth proxy in front of it. Unset means no Tesla chip, which is what most installs want |
 | `TESLAMATE_TOKEN` | *(none)* | sent as `Authorization: Bearer` if your TeslaMateApi requires it |
 | `TESLAMATE_CAR_ID` | `1` | which car to read, for multi-car TeslaMate setups |
+| `FREE_CHARGING_AT` | *(none)* | `lat,lon` (or several, separated by `;`) where charging costs you nothing. `/api/charging` then reports the kWh charged within 300 m, and the app shows what that saved at your highest per-kWh TeslaMate geofence tariff |
+| `SHELLY_SWEEP_NET` | *(none)* | subnet to `fping` when a Shelly with a `mac` in its settings entry moves to a new address, e.g. `192.168.1.0/24` |
+| `HA_PORT`, `ELECTRA_PROBE`, `SENSIBO_POD`, `BULB_LOG` + `BULB_IDS`, `CIBUS_MONGO`, `PATCH_STATUS`, `BACKUP_STATUS`, `R2_USAGE` | *(none)* | optional `/api/health` rows, each specific to one house; see `computeHealth` in `server.js`. An unset one is left out of the list |
 
 ### Shelly devices (optional)
 
@@ -216,6 +219,9 @@ Alternative: `adb install -r app/build/outputs/apk/release/app-release.apk`
 over USB or Wireless debugging.
 
 ## Web dashboard (`server/public/`)
+
+`server/public/classic.html` is the older page, with the system status and
+charging cards; `server.js` serves `index.html`, so rename it to use it.
 
 `server/public/index.html` is a no-scroll adaptive grid with tap-to-toggle
 tiles and a weather header strip — the same design as the Android app, just

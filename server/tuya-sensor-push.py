@@ -14,6 +14,12 @@ readings are as fresh as the poll interval rather than whatever the cloud last
 heard. A sensor that stays asleep will simply not answer, and its tile ages
 out on the dashboard's own staleness rules.
 
+Cloud fallback (2026-12-24): this sensor's local port sometimes wedges for hours
+or days (accepts TCP, then closes at once) while its cloud link keeps working.
+When the local read fails, the reading is fetched from the Tuya cloud with the
+credentials in tinytuya.json, at most every CLOUD_SECONDS to spare the API quota.
+Local is still tried first every cycle, so it switches back by itself.
+
 Local keys are read from the tinytuya wizard's devices.json — run
 
     /var/lib/homebridge/tuya-blind/venv/bin/python -m tinytuya wizard
@@ -34,6 +40,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEVICES_JSON = os.path.join(HERE, "devices.json")
 DASHBOARD = os.environ.get("DASHBOARD_URL", "http://127.0.0.1:8090")
 INTERVAL = int(os.environ.get("TUYA_POLL_SECONDS", "120"))
+CLOUD_JSON = os.path.join(HERE, "tinytuya.json")
+CLOUD_SECONDS = int(os.environ.get("TUYA_CLOUD_SECONDS", "600"))
+CLOUD_MAX_AGE = 3 * 3600  # ignore cloud values the sensor reported longer ago
 
 # device id -> the name its dashboard tile should carry. "Bedroom" matches the
 # app's built-in defaults (Room.BEDROOM, medium tile), so it needs no setup.
@@ -78,7 +87,8 @@ def find_ip(dev_id, fallback):
 def read(dev_id, key, ip, ver):
     d = tinytuya.Device(dev_id, ip, key, version=float(ver))
     d.set_socketTimeout(6)
-    for _ in range(3):
+    d.set_socketRetryLimit(1)  # don't hammer a wedged sensor
+    for _ in range(2):
         s = d.status()
         if isinstance(s, dict) and "dps" in s:
             return s["dps"]
@@ -104,7 +114,44 @@ def to_reading(dps):
     return temp, hum
 
 
-def push(name, temp, hum):
+_last_cloud = {}
+
+
+def read_cloud(dev_id):
+    """(temp, hum) from the Tuya cloud, or None if not due or too old."""
+    now = time.time()
+    if now - _last_cloud.get(dev_id, 0) < CLOUD_SECONDS:
+        return None
+    _last_cloud[dev_id] = now
+    with open(CLOUD_JSON) as f:
+        c = json.load(f)
+    cloud = tinytuya.Cloud(apiRegion=c["apiRegion"], apiKey=c["apiKey"],
+                           apiSecret=c["apiSecret"], apiDeviceID=dev_id)
+    if cloud.error:
+        raise RuntimeError("cloud login: %s" % cloud.error)
+    r = cloud.cloudrequest("/v2.0/cloud/thing/%s/shadow/properties" % dev_id) or {}
+    if not r.get("success"):
+        raise RuntimeError("cloud: %s %s" % (r.get("code"), r.get("msg") or r))
+    vals = {p["code"]: p["value"] for p in r["result"]["properties"]
+            if now - p["time"] / 1000 < CLOUD_MAX_AGE}
+    # these codes are documented by the cloud, so scale exactly: temp is x10
+    temp = vals.get("temp_current", vals.get("va_temperature"))
+    hum = vals.get("humidity_value", vals.get("va_humidity"))
+    if temp is None and hum is None:
+        raise RuntimeError("cloud: no recent reading")
+    return (temp / 10.0 if temp is not None else None), hum
+
+
+def push_from_cloud(dev_id, name):
+    try:
+        got = read_cloud(dev_id)
+        if got:
+            push(name, *got, source="cloud")
+    except Exception as e:
+        print("%s: %s" % (name, e), flush=True)
+
+
+def push(name, temp, hum, source="local"):
     body = {"name": name}
     if temp is not None:
         body["temp"] = round(temp, 1)
@@ -118,7 +165,7 @@ def push(name, temp, hum):
         headers={"Content-Type": "application/json"},
     )
     urllib.request.urlopen(req, timeout=8).read()
-    print("pushed %s" % body, flush=True)
+    print("pushed %s (%s)" % (body, source), flush=True)
 
 
 def main():
@@ -136,14 +183,16 @@ def main():
             ip = find_ip(dev_id, ip)
             if not ip:
                 print("%s: not on the network right now" % name, flush=True)
+                push_from_cloud(dev_id, name)
                 continue
             try:
                 dps = read(dev_id, key, ip, ver)
             except Exception as e:
                 print("%s: %s" % (name, e), flush=True)
-                continue
+                dps = None
             if not dps:
                 print("%s: no reply from %s" % (name, ip), flush=True)
+                push_from_cloud(dev_id, name)
                 continue
             temp, hum = to_reading(dps)
             if temp is None and hum is None:

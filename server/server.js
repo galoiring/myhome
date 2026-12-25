@@ -8,8 +8,9 @@ const http = require('http');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const { URL } = require('url');
+const zlib = require('zlib');
 
 const LISTEN_PORT = process.env.PORT || 8090;
 const HAP_HOST = process.env.HAP_HOST || '127.0.0.1';
@@ -552,6 +553,58 @@ function shellyView(ip, info) {
   };
 }
 
+/* ---- follow a Shelly across DHCP changes (added 2026-12-18) ----
+   Shellies are configured by IP, but the router hands out new leases (the
+   kitchen unit .77 -> .52 -> .51 -> .77, the bedroom shutter .62 -> .80 -> .64)
+   and the tile silently vanished. Each settings entry may carry the device's
+   MAC; when it stops answering we look the MAC up in the neighbour table
+   (after a quick ping sweep) and rewrite the IP in settings.json. */
+const SHELLY_SWEEP_NET = process.env.SHELLY_SWEEP_NET || ''; // e.g. 192.168.1.0/24
+let lastSweep = 0;
+function run(cmd, args, timeout) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout }, (err, stdout) => resolve(stdout || ''));
+  });
+}
+async function ipForMac(mac) {
+  const want = String(mac).toLowerCase();
+  const find = async () => {
+    const out = await run('ip', ['neigh'], 3000);
+    for (const line of out.split('\n')) {
+      const m = line.match(/^(\d+\.\d+\.\d+\.\d+)\s.*lladdr\s+([0-9a-f:]{17})\s+(?!FAILED)/i);
+      if (m && m[2].toLowerCase() === want) return m[1];
+    }
+    return null;
+  };
+  let ip = await find();
+  if (!ip && SHELLY_SWEEP_NET && Date.now() - lastSweep > 120000) {
+    lastSweep = Date.now();
+    await run('fping', ['-a', '-g', SHELLY_SWEEP_NET, '-q', '-r1', '-t100'], 30000);
+    ip = await find();
+  }
+  return ip;
+}
+const healing = new Set();
+async function healShelly(dev) {
+  if (!dev.mac || healing.has(dev.mac)) return;
+  healing.add(dev.mac);
+  try {
+    const ip = await ipForMac(dev.mac);
+    if (ip && ip !== dev.ip) {
+      const s = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+      const ent = (s.shellies || []).find((d) => d.mac === dev.mac);
+      if (ent) {
+        console.log(`shelly ${dev.mac} moved ${ent.ip} -> ${ip}, updating settings`);
+        ent.ip = ip;
+        writeSettings(s);
+        shellyCache.delete(dev.ip);
+      }
+    }
+  } finally {
+    healing.delete(dev.mac);
+  }
+}
+
 async function refreshShelly(ip) {
   const e = shellyEntry(ip);
   try {
@@ -564,6 +617,10 @@ async function refreshShelly(ip) {
     e.data = { ip, error: String(err.message || err) };
     e.nextTry =
       Date.now() + Math.min(SHELLY_POLL_MS * 2 ** e.fails, SHELLY_BACKOFF_MAX_MS);
+    if (e.fails >= 2) {
+      const dev = (readSettings().shellies || []).find((d) => d.ip === ip);
+      if (dev) healShelly(dev).catch(() => {});
+    }
   }
 }
 
@@ -580,6 +637,223 @@ async function pollShellies() {
 }
 setInterval(pollShellies, 1000);
 setTimeout(pollShellies, 500);
+
+
+/* ---- system health tile (added 2026-12-18) ----
+   One place to see whether the things that quietly break are fine. No
+   notifications, just a tile. Everything past Homebridge, the Shellies,
+   TeslaMate and the disk is particular to one house, so each of those checks
+   runs only when its env var is set, and is left out of the list otherwise. */
+let healthCache = { ts: 0, body: null };
+const HB_CONFIG = process.env.HB_CONFIG || '/var/lib/homebridge/config.json';
+const HA_PORT = process.env.HA_PORT || '';
+const ELECTRA_PROBE = process.env.ELECTRA_PROBE || '';
+const SENSIBO_POD = process.env.SENSIBO_POD || '';
+const BULB_LOG = process.env.BULB_LOG || '';
+const BULB_IDS = (process.env.BULB_IDS || '').split(',').filter((x) => /^\w+$/.test(x));
+const CIBUS_MONGO = process.env.CIBUS_MONGO || ''; // "<container>/<database>"
+const PATCH_STATUS = process.env.PATCH_STATUS || '';
+const BACKUP_STATUS = process.env.BACKUP_STATUS || '';
+const R2_USAGE = process.env.R2_USAGE || '';
+const slowCache = {}; // key -> { ts, val }
+async function slow(key, ttlMs, fn) {
+  const c = slowCache[key];
+  if (c && Date.now() - c.ts < ttlMs) return c.val;
+  let val;
+  try { val = await fn(); } catch (e) { val = { status: 'warn', detail: 'check failed: ' + e.message }; }
+  slowCache[key] = { ts: Date.now(), val };
+  return val;
+}
+function withTimeout(p, ms) {
+  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+}
+function ago(ms) {
+  const m = Math.round(ms / 60000);
+  if (m < 90) return m + ' min ago';
+  const h = Math.round(m / 60);
+  return h < 48 ? h + ' h ago' : Math.round(h / 24) + ' d ago';
+}
+function readJsonFile(p) { return JSON.parse(fs.readFileSync(p, 'utf8')); }
+function execOut(cmd, args, timeout) {
+  return new Promise((resolve, reject) =>
+    execFile(cmd, args, { timeout }, (e, out) => (e ? reject(e) : resolve(out))));
+}
+function sensiboPod() {
+  return new Promise((resolve, reject) => {
+    const cfg = readJsonFile(HB_CONFIG);
+    const p = (cfg.platforms || []).find((x) => x.platform === 'SensiboAC');
+    if (!p || !p.apiKey) return reject(new Error('no apiKey'));
+    const req = https.get(
+      { hostname: 'home.sensibo.com',
+        path: '/api/v2/pods/' + SENSIBO_POD + '?fields=connectionStatus&apiKey=' + encodeURIComponent(p.apiKey),
+        headers: { 'Accept-Encoding': 'gzip' }, timeout: 8000 },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          try {
+            let b = Buffer.concat(chunks);
+            if (res.headers['content-encoding'] === 'gzip') b = zlib.gunzipSync(b);
+            resolve(JSON.parse(b.toString()));
+          } catch (e) { reject(e); }
+        });
+      });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+  });
+}
+async function computeHealth() {
+  const out = [];
+  const add = (id, label, status, detail) => out.push({ id, label, status, detail });
+  // Homebridge
+  try {
+    const r = await withTimeout(hapRequest('GET', '/accessories'), 5000);
+    add('hb', 'Homebridge', r.status === 200 ? 'ok' : 'bad', r.status === 200 ? 'responding' : 'HTTP ' + r.status);
+  } catch (e) { add('hb', 'Homebridge', 'bad', e.message); }
+  // Home Assistant
+  if (HA_PORT) {
+    try {
+      const st = await withTimeout(new Promise((res, rej) => {
+        http.get({ host: '127.0.0.1', port: HA_PORT, path: '/', timeout: 4000 }, (r) => { r.resume(); res(r.statusCode); }).on('error', rej);
+      }), 5000);
+      add('ha', 'Home Assistant', st < 500 ? 'ok' : 'bad', 'HTTP ' + st);
+    } catch (e) { add('ha', 'Home Assistant', 'bad', e.message); }
+  }
+  // Electra cloud (passive verdict kept by the AC failover orchestrator)
+  if (ELECTRA_PROBE) {
+    try {
+      const p = readJsonFile(ELECTRA_PROBE);
+      const age = Date.now() - p.ts;
+      if (p.up) add('electra', 'Electra AC cloud', 'ok', 'connected');
+      else add('electra', 'Electra AC cloud', 'warn', 'down (' + (p.how || '?') + ') — Sensibo backup is carrying the AC · checked ' + ago(age));
+    } catch (e) { add('electra', 'Electra AC cloud', 'warn', 'no verdict yet'); }
+  }
+  // Sensibo backup blaster
+  if (SENSIBO_POD) {
+    const sen = await slow('sensibo', 5 * 60000, async () => {
+      const j = await sensiboPod();
+      const cs = (j.result && j.result.connectionStatus) || {};
+      return cs.isAlive ? { status: 'ok', detail: 'online' } : { status: 'bad', detail: 'pod offline — backup IR will not work' };
+    });
+    add('sensibo', 'Sensibo IR backup', sen.status, sen.detail);
+  }
+  // Living-room bulbs (from bulb-monitor)
+  if (BULB_LOG && BULB_IDS.length) {
+    try {
+      const lines = fs.readFileSync(BULB_LOG, 'utf8').trim().split('\n');
+      const last = [...lines].reverse().find((l) => BULB_IDS.some((b) => l.includes(b + '='))) || '';
+      const down = BULB_IDS.filter((b) => last.includes(b + '=') && !last.includes(b + '=up')).length;
+      add('bulbs', 'Living-room bulbs', down ? 'warn' : 'ok', down ? 'a bulb is offline — ' + last.slice(20) : 'both online');
+    } catch (e) { add('bulbs', 'Living-room bulbs', 'warn', 'no monitor log'); }
+  }
+  // Shellies
+  const sh = [...shellyCache.values()].map((e) => e.data).filter(Boolean);
+  const bad = sh.filter((d) => d.error);
+  add('shelly', 'Shellies', bad.length ? 'bad' : 'ok', bad.length ? bad.map((d) => d.ip + ': ' + d.error).join(', ') : sh.length + ' online');
+  // Cibus sync
+  if (CIBUS_MONGO) {
+    const cib = await slow('cibus', 5 * 60000, async () => {
+      const o = await execOut('docker', ['exec', CIBUS_MONGO.split('/')[0], 'mongosh', '--quiet', CIBUS_MONGO.split('/')[1], '--eval',
+        'JSON.stringify(db.settings.findOne({_id:"cibus_sync"}))'], 20000);
+      const j = JSON.parse(o.trim());
+      const age = Date.now() - Date.parse(j.last_success || 0);
+      if (j.auth_error) return { status: 'bad', detail: 'token expired — recapture app headers' };
+      if (!j.ok || age > 7 * 3600e3) return { status: 'warn', detail: 'last success ' + ago(age) + (j.error ? ' · ' + j.error : '') };
+      return { status: 'ok', detail: j.cibus_active + ' vouchers · synced ' + ago(age) };
+    });
+    add('cibus', 'Cibus voucher sync', cib.status, cib.detail);
+  }
+  // TeslaMate
+  if (TESLAMATE_URL) add('tesla', 'TeslaMate', teslaCache ? 'ok' : 'warn', teslaCache ? 'data flowing' : 'no data yet');
+  // Saved local patches vs live files
+  if (PATCH_STATUS) {
+    try {
+      const p = readJsonFile(PATCH_STATUS);
+      const n = (p.drift || []).length + (p.missing || []).length;
+      add('patches', 'Local plugin patches', n ? 'warn' : 'ok',
+        n ? 'changed/overwritten: ' + [...p.drift, ...p.missing].join(', ') + ' — run local-patches/restore.sh' : p.files + ' files intact · checked ' + ago(Date.now() - Date.parse(p.checked)));
+    } catch (e) { add('patches', 'Local plugin patches', 'warn', 'not checked yet'); }
+  }
+  // Nightly backup
+  if (BACKUP_STATUS) {
+    try {
+      const b = readJsonFile(BACKUP_STATUS);
+      const age = Date.now() - Date.parse(b.ts);
+      const mb = b.bytes ? Math.round(b.bytes / 1048576) + ' MB' : '';
+      if (!b.ok) add('backup', 'Nightly backup', 'bad', 'last run FAILED: ' + b.error);
+      else if (age > 36 * 3600e3) add('backup', 'Nightly backup', 'bad', 'no backup for ' + ago(age));
+      else if (b.upload === 'failed') add('backup', 'Nightly backup', 'warn', mb + ' · offsite upload failed');
+      else {
+        let r2 = '';
+        try {
+          const u = readJsonFile(R2_USAGE);
+          const used = u.bytes / 1073741824;
+          r2 = ' · R2 ' + (used < 0.01 ? Math.round(u.bytes / 1048576) + ' MB' : used.toFixed(2) + ' GB') + ' of 10 GB free';
+          if (used > 5) { add('backup', 'Nightly backup', 'bad', 'R2 usage ' + used.toFixed(1) + ' GB — over the 5 GB safety limit'); throw new Error('done'); }
+        } catch (e) { if (e.message === 'done') r2 = null; }
+        if (r2 !== null) add('backup', 'Nightly backup', b.upload === 'ok' ? 'ok' : 'warn',
+          mb + ' · ' + ago(age) + (b.upload === 'ok' ? ' · offsite OK' + r2 : ' · local only (no offsite)'));
+      }
+    } catch (e) { add('backup', 'Nightly backup', 'warn', 'no backup yet'); }
+  }
+  // Disk
+  try {
+    const f = fs.statfsSync('/');
+    const used = 100 - Math.round((f.bavail / f.blocks) * 100);
+    add('disk', 'Disk', used > 90 ? 'bad' : used > 80 ? 'warn' : 'ok', used + '% used');
+  } catch (e) { /* node too old for statfs */ }
+  const worst = out.some((x) => x.status === 'bad') ? 'bad' : out.some((x) => x.status === 'warn') ? 'warn' : 'ok';
+  return { ts: Date.now(), status: worst, items: out };
+}
+
+
+/* ---- charging summary from TeslaMate's Postgres (added 2026-12-19) ----
+   Only sessions inside a priced TeslaMate geofence have a cost, so kWh is
+   reported separately from recorded cost. A session without a cost is not
+   necessarily a free one (a Supercharger stop TeslaMate has no price for looks
+   the same), so free charging is matched by place instead: FREE_CHARGING_AT is
+   "lat,lon" or "lat,lon;lat,lon", each covering 300 m. What it saved is priced
+   at the highest per-kWh geofence tariff, i.e. what the same energy would have
+   cost at the place we normally pay. */
+let chargingCache = { ts: 0, body: null };
+const FREE_PLACES = (process.env.FREE_CHARGING_AT || '').split(';')
+  .map((p) => p.split(',').map(Number))
+  .filter((p) => p.length === 2 && p.every(Number.isFinite));
+const FREE_SQL = FREE_PLACES.length
+  ? '(cp.cost is null and (' + FREE_PLACES.map(([la, lo]) =>
+      `111200 * sqrt(power(p.latitude::float - (${la}), 2) + power((p.longitude::float - (${lo})) * cos(radians(${la})), 2)) < 300`
+    ).join(' or ') + '))'
+  : 'false';
+const CHARGING_SQL = `
+with s as (
+  select cp.start_date, cp.cost, greatest(cp.charge_energy_used, cp.charge_energy_added) as kwh,
+         coalesce(${FREE_SQL}, false) as free
+    from charging_processes cp left join positions p on p.id = cp.position_id
+   where cp.end_date is not null)
+select json_build_object(
+ 'months', (select coalesce(json_agg(m order by m.month), '[]') from (
+    select to_char(date_trunc('month', start_date),'YYYY-MM') as month, count(*)::int as sessions,
+           round(sum(kwh)::numeric,1)::float as kwh,
+           round(coalesce(sum(cost),0)::numeric,2)::float as cost,
+           round(coalesce(sum(kwh) filter (where cost is null),0)::numeric,1)::float as kwh_unpriced,
+           round(coalesce(sum(kwh) filter (where free),0)::numeric,1)::float as kwh_free
+      from s where start_date > now() - interval '6 months'
+      group by 1) m),
+ 'free', (select row_to_json(f) from (
+    select count(*)::int as sessions, round(sum(kwh)::numeric,1)::float as kwh,
+           min(start_date)::date as since,
+           (select max(cost_per_unit)::float from geofences where billing_type = 'per_kwh') as price
+      from s where free having count(*) > 0) f),
+ 'last', (select row_to_json(l) from (
+    select cp.start_date, cp.end_date, round(cp.charge_energy_added::numeric,1)::float as kwh_added,
+           cp.cost::float as cost, g.name as place, cp.start_battery_level as from_pct, cp.end_battery_level as to_pct
+      from charging_processes cp left join geofences g on g.id = cp.geofence_id
+     where cp.end_date is not null order by cp.start_date desc limit 1) l)
+)::text`;
+async function queryCharging() {
+  const out = await execOut('docker', ['exec', 'teslamate-database', 'psql', '-U', 'teslamate', '-d', 'teslamate', '-At', '-c', CHARGING_SQL], 20000);
+  return JSON.parse(out.trim());
+}
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -663,6 +937,23 @@ const server = http.createServer(async (req, res) => {
       const r = await hapRequest('PUT', '/characteristics', { characteristics: chars });
       accCache.ts = 0; // next read must see the new state
       json(res, r.status === 204 ? 200 : r.status, r.body || '{"ok":true}');
+      return;
+    }
+
+    if (req.url === '/api/health' && req.method === 'GET') {
+      if (!healthCache.body || Date.now() - healthCache.ts > 20000) {
+        healthCache = { ts: Date.now(), body: await computeHealth() };
+      }
+      json(res, 200, healthCache.body);
+      return;
+    }
+
+    if (req.url === '/api/charging' && req.method === 'GET') {
+      if (!chargingCache.body || Date.now() - chargingCache.ts > 5 * 60000) {
+        try { chargingCache = { ts: Date.now(), body: await queryCharging() }; }
+        catch (e) { if (!chargingCache.body) { json(res, 502, { error: String(e.message) }); return; } }
+      }
+      json(res, 200, chargingCache.body);
       return;
     }
 
