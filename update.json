@@ -1,6 +1,6 @@
 {
-  "versionCode": 55,
-  "versionName": "1.1.36",
-  "url": "https://github.com/galoiring/myhome/releases/download/v1.1.36/app-release.apk",
-  "notes": "Two new header chips: system status (tap for the per-service list) and Tesla charging (kWh this month, tap for monthly history). Both stay hidden on servers without /api/health or /api/charging."
+  "versionCode": 56,
+  "versionName": "1.1.37",
+  "url": "https://github.com/galoiring/myhome/releases/download/v1.1.37/app-release.apk",
+  "notes": "The Tesla charging chip now shows how much free charging at the parents' has saved, and its dialog breaks it down. Also fixes header chips (weather, charging) sometimes going missing for a few minutes after the app starts."
 }
