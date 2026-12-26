@@ -727,9 +727,11 @@ private fun ChargingChip(c: Charging) {
     val key = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
     val cur = c.months.firstOrNull { it.month == key }
     val savedTotal = c.free?.let { (it.kwh * it.price).roundToInt() } ?: 0
+    // the chip's kWh is this month's, so its saving is too; the dialog has the total
+    val savedMonth = ((cur?.kwhFree ?: 0.0) * (c.free?.price ?: 0.0)).roundToInt()
     HeaderChip(
         Icons.Rounded.EvStation, StatusOk, "${cur?.kwh?.roundToInt() ?: 0} kWh",
-        sub = if (savedTotal > 0) "₪$savedTotal saved" else null,
+        sub = if (savedMonth > 0) "₪$savedMonth saved" else null,
     ) {
         open = true
     }

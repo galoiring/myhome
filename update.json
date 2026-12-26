@@ -1,6 +1,6 @@
 {
-  "versionCode": 56,
-  "versionName": "1.1.37",
-  "url": "https://github.com/galoiring/myhome/releases/download/v1.1.37/app-release.apk",
-  "notes": "The Tesla charging chip now shows how much free charging at the parents' has saved, and its dialog breaks it down. Also fixes header chips (weather, charging) sometimes going missing for a few minutes after the app starts."
+  "versionCode": 57,
+  "versionName": "1.1.38",
+  "url": "https://github.com/galoiring/myhome/releases/download/v1.1.38/app-release.apk",
+  "notes": "The saving on the Tesla charging chip is now this month's, matching its kWh. The total saved stays in the dialog."
 }
